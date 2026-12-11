@@ -45,6 +45,29 @@ function unavailable(): Response {
   );
 }
 
+/**
+ * Pool de sockets hacia el gateway (Prototipo 4).
+ *
+ * Antes cada petición abría una conexión nueva (`agent: false`): bajo carga SSR eso es una
+ * fuente inagotable de sockets y puertos efímeros. Con un agente keep-alive y un tope
+ * explícito (`SSR_AGENT_MAX_SOCKETS`) el servidor Next actúa como *bulkhead*: las peticiones
+ * se encolan en el pool en lugar de multiplicar conexiones.
+ */
+const MAX_SOCKETS = (() => {
+  const n = Number(process.env.SSR_AGENT_MAX_SOCKETS ?? 32);
+  return Number.isFinite(n) && n > 0 ? n : 32;
+})();
+
+const AGENT_OPTIONS = {
+  keepAlive: true,
+  maxSockets: MAX_SOCKETS,
+  maxFreeSockets: Math.min(8, MAX_SOCKETS),
+  timeout: 30_000,
+};
+
+const httpAgent = new http.Agent(AGENT_OPTIONS);
+const httpsAgent = new https.Agent(AGENT_OPTIONS);
+
 /** Reenvía la petición al gateway y devuelve su respuesta (cuerpo en streaming). */
 export async function proxyToGateway(request: Request, upstreamPath: string): Promise<Response> {
   const { search } = new URL(request.url);
@@ -74,11 +97,12 @@ export async function proxyToGateway(request: Request, upstreamPath: string): Pr
   }
 
   const transport = target.protocol === 'https:' ? https : http;
+  const agent = target.protocol === 'https:' ? httpsAgent : httpAgent;
 
   try {
     const upstream = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      // agent: false → conexión nueva por petición; no se reutilizan sockets cerrados por el gateway.
-      const req = transport.request(target, { method: request.method, headers, agent: false }, resolve);
+      // Pool acotado y reutilizado: ninguna petición abre más sockets que MAX_SOCKETS.
+      const req = transport.request(target, { method: request.method, headers, agent }, resolve);
       req.setTimeout(15_000, () => req.destroy(new Error('timeout del gateway')));
       req.on('error', reject);
       if (body) req.write(body);
