@@ -62,6 +62,7 @@ servidor Next ──red edge-net──▶ API Gateway (http://jokerarena-gateway
 - **Navegador:** todas las llamadas REST salen al **mismo origen** (`/api/*`); en el P3 el **reverse proxy** las enruta al API Gateway (`edge/reverse-proxy/locations.conf`), así que no hay CORS y tampoco se expone ningún microservicio.
 - **WebSocket:** va al mismo origen (`wss://localhost/ws/...`), que el proxy enruta al gateway. Solo si se sirve desde otro host se define `NEXT_PUBLIC_GATEWAY_WS_URL`.
 - **Proxy propio de Next** (`src/app/api/[...path]/route.ts` + `src/lib/server/proxy.ts`): reenvía `/api/*` y `/gw-admin/*` al gateway **en tiempo de ejecución**. Es lo que se usa al trabajar en local (`npm run dev`) o al acceder a la web sin el reverse proxy; con el proxy del P3 delante, esas rutas las resuelve él antes.
+- **Prototipo 4 (rendimiento del SSR):** el proxy propio reutiliza las conexiones hacia el gateway mediante un pool de sockets acotado; el tope se configura con `SSR_AGENT_MAX_SOCKETS` (por defecto 32; ver `src/lib/server/proxy.ts` y `.env.example`). El backend del P4 (`docker-compose.p4.yml`, 21 contenedores con balanceador, réplicas, clúster y Prometheus) conserva el mismo borde HTTPS/WSS y la misma red `edge-net`, así que la web no cambia su configuración de red.
 
 ---
 
@@ -78,7 +79,7 @@ servidor Next ──red edge-net──▶ API Gateway (http://jokerarena-gateway
 ## 📋 Requisitos
 
 - **Docker** con Compose v2 (para el modo completo). La imagen usa `node:22-alpine`.
-- El **backend del P3 levantado** (`docker-compose.p2.yml`): crea la red `edge-net`, el reverse proxy con TLS en `https://localhost` y el API Gateway.
+- El **backend levantado** (en el Prototipo 4: `docker-compose.p4.yml`; en el P3: `docker-compose.p2.yml`): crea la red `edge-net`, el reverse proxy con TLS en `https://localhost` y el API Gateway.
 - **Node.js 20+** y `npm` solo si vas a desarrollar la web en local (sin Docker).
 - La **CA local** del backend importada en el navegador (`../joker-arena-backend/edge/certs/jokerarena-ca.crt`).
 
